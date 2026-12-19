@@ -47,6 +47,7 @@ Log CSV (`waktu_ms,fase,arah,pwm`) dikirim ke Virtual Terminal (bonus).
  
 ## Kendala
 beberapa kendala yang saya temuin yaitu pertama ada di library arduino unonya blum terpasang, lalu ketika play simulationnya ga bisa di play, error karna lisensi apknya 
+
 <img width="666" height="243" alt="{5BE3D9A5-AF34-46AA-B2BC-F7803CCC3138}" src="https://github.com/user-attachments/assets/30357db2-a6da-41a3-adde-6dd62095888a" />
 
  

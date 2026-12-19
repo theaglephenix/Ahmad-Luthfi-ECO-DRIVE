@@ -1,0 +1,122 @@
+/*
+ * ECO-DRIVE: Kendali Motor DC dengan Driver L298 (Proteus)
+ * KHAD TEAM UMY - Seleksi Divisi Electrical & Technology
+ *
+ * D10 -> L298 IN1 (PWM maju), D9 -> L298 IN2 (PWM mundur)
+ * ENA langsung ke +5V, kecepatan diatur lewat PWM di IN1/IN2.
+ */
+
+// ===================== KONSTANTA =====================
+const uint8_t PIN_MAJU   = 10;   // IN1 - PWM maju
+const uint8_t PIN_MUNDUR = 9;    // IN2 - PWM mundur
+
+const uint8_t PWM_MIN      = 0;    // 0%
+const uint8_t PWM_PENUH    = 255;  // 100%
+const uint8_t PWM_SETENGAH = 128;  // ~50%
+
+const unsigned long INTERVAL_LOG_MS = 200;
+const unsigned long BAUD_RATE       = 9600;
+
+// ===================== TIPE DATA =====================
+enum Arah : uint8_t { ARAH_BERHENTI, ARAH_MAJU, ARAH_MUNDUR };
+
+struct Fase {
+  const char*   nama;
+  Arah          arah;
+  uint8_t       pwmAwal;
+  uint8_t       pwmAkhir;
+  unsigned long durasiMs;
+};
+
+const Fase DAFTAR_FASE[] = {
+  {"DIAM",              ARAH_BERHENTI, PWM_MIN,      PWM_MIN,      2000},
+  {"MAJU_AKSELERASI",   ARAH_MAJU,     PWM_MIN,      PWM_PENUH,    4000},
+  {"MAJU_KONSTAN",      ARAH_MAJU,     PWM_PENUH,    PWM_PENUH,    3000},
+  {"MAJU_DESELERASI",   ARAH_MAJU,     PWM_PENUH,    PWM_MIN,      4000},
+  {"JEDA_BALIK_ARAH",   ARAH_BERHENTI, PWM_MIN,      PWM_MIN,      1000},
+  {"MUNDUR_AKSELERASI", ARAH_MUNDUR,   PWM_MIN,      PWM_SETENGAH, 2000},
+  {"MUNDUR_KONSTAN",    ARAH_MUNDUR,   PWM_SETENGAH, PWM_SETENGAH, 3000},
+  {"MUNDUR_DESELERASI", ARAH_MUNDUR,   PWM_SETENGAH, PWM_MIN,      2000},
+};
+const uint8_t JUMLAH_FASE = sizeof(DAFTAR_FASE) / sizeof(DAFTAR_FASE[0]);
+
+// ===================== VARIABEL KEADAAN =====================
+uint8_t       indeksFase       = 0;
+unsigned long waktuMulaiFase   = 0;
+unsigned long waktuLogTerakhir = 0;
+Arah          arahSekarang     = ARAH_BERHENTI;
+uint8_t       pwmSekarang      = PWM_MIN;
+
+// ===================== FUNGSI =====================
+
+// Gerakkan motor. Pin arah lawan selalu dipaksa LOW dulu,
+// sehingga IN1 dan IN2 tidak pernah aktif bersamaan.
+void gerakkanMotor(Arah arah, uint8_t pwm) {
+  if (arah == ARAH_BERHENTI || pwm == PWM_MIN) {
+    digitalWrite(PIN_MAJU, LOW);     // IN1 = IN2 = LOW -> rem cepat
+    digitalWrite(PIN_MUNDUR, LOW);
+  } else if (arah == ARAH_MAJU) {
+    digitalWrite(PIN_MUNDUR, LOW);
+    analogWrite(PIN_MAJU, pwm);
+  } else {
+    digitalWrite(PIN_MAJU, LOW);
+    analogWrite(PIN_MUNDUR, pwm);
+  }
+  arahSekarang = arah;
+  pwmSekarang  = pwm;
+}
+
+// Interpolasi linear PWM dari pwmAwal ke pwmAkhir selama durasi fase.
+uint8_t hitungPwm(const Fase& fase, unsigned long berlalu) {
+  if (berlalu >= fase.durasiMs) return fase.pwmAkhir;
+  long selisih = (long)fase.pwmAkhir - (long)fase.pwmAwal;
+  long pwm = (long)fase.pwmAwal + (selisih * (long)berlalu) / (long)fase.durasiMs;
+  return (uint8_t)constrain(pwm, PWM_MIN, PWM_PENUH);
+}
+
+// Pindah fase jika durasi habis. Waktu mulai ditambah durasi (bukan millis())
+// agar tidak terjadi drift. Setelah fase 8 kembali ke fase 1.
+void perbaruiFase(unsigned long sekarang) {
+  while (sekarang - waktuMulaiFase >= DAFTAR_FASE[indeksFase].durasiMs) {
+    waktuMulaiFase += DAFTAR_FASE[indeksFase].durasiMs;
+    indeksFase = (indeksFase + 1) % JUMLAH_FASE;
+  }
+}
+
+// Log CSV: waktu_ms,fase,arah,pwm
+void catatLog(unsigned long sekarang) {
+  if (sekarang - waktuLogTerakhir < INTERVAL_LOG_MS) return;
+  waktuLogTerakhir = sekarang;
+  Serial.print(sekarang);
+  Serial.print(',');
+  Serial.print(DAFTAR_FASE[indeksFase].nama);
+  Serial.print(',');
+  Serial.print(arahSekarang == ARAH_MAJU ? "MAJU" :
+               arahSekarang == ARAH_MUNDUR ? "MUNDUR" : "BERHENTI");
+  Serial.print(',');
+  Serial.println(pwmSekarang);
+}
+
+// ===================== PROGRAM UTAMA =====================
+void setup() {
+  pinMode(PIN_MAJU, OUTPUT);
+  pinMode(PIN_MUNDUR, OUTPUT);
+  gerakkanMotor(ARAH_BERHENTI, PWM_MIN);   // motor diam saat mulai
+
+  Serial.begin(BAUD_RATE);
+  Serial.println(F("waktu_ms,fase,arah,pwm"));
+
+  waktuMulaiFase = millis();
+}
+
+void loop() {
+  unsigned long sekarang = millis();
+
+  perbaruiFase(sekarang);
+
+  const Fase& fase = DAFTAR_FASE[indeksFase];
+  uint8_t pwm = hitungPwm(fase, sekarang - waktuMulaiFase);
+  gerakkanMotor(fase.arah, pwm);
+
+  catatLog(sekarang);
+}
